@@ -124,17 +124,11 @@ SwerveController::on_configure(const rclcpp_lifecycle::State &)
     rt_tf_pub_->msg_.transforms[0].child_frame_id = params_.base_frame_id;
   }
 
-  // Cache the static LHS of the inverse-kinematics LSQ and its QR decomposition.
   ik_A_.setZero();
   for (std::size_t i = 0; i < WHEEL_COUNT; ++i) {
-    const double x = params_.wheel_positions_x[i];
-    const double y = params_.wheel_positions_y[i];
     ik_A_(2 * i, 0) = 1.0;
-    ik_A_(2 * i, 2) = -y;
     ik_A_(2 * i + 1, 1) = 1.0;
-    ik_A_(2 * i + 1, 2) = x;
   }
-  ik_qr_.compute(ik_A_);
 
   return controller_interface::CallbackReturn::SUCCESS;
 }
@@ -279,25 +273,29 @@ SwerveController::update(const rclcpp::Time & time, const rclcpp::Duration & per
     const double steer_error = std::abs(wrap_to_pi(target_steer - current_steer));
     const double traction =
       steer_error >= params_.traction_gate_angle ? 0.0 : std::cos(steer_error);
-    const double wheel_omega = (reversed ? -speed : speed) * traction / params_.wheel_radius;
+    const double contact_speed = (reversed ? -speed : speed) - wz * params_.wheel_offsets[i];
+    const double wheel_omega = contact_speed * traction / params_.wheel_radius;
 
     (void)command_interfaces_[wheel_cmd_idx_[i]].set_value(wheel_omega);
     (void)command_interfaces_[steering_cmd_idx_[i]].set_value(target_steer);
   }
 
-  // Inverse kinematics for odometry: each wheel contributes two equations
-  //   vx - wz*y_i = wheel_speed_i * cos(steer_i)
-  //   vy + wz*x_i = wheel_speed_i * sin(steer_i)
-  // LHS is static, decomposed once in on_configure; only b is rebuilt per tick.
+  // Inverse kinematics for odometry: each wheel contributes two equations at its contact c_i
+  //   vx - wz*cy_i = wheel_speed_i * cos(steer_i)
+  //   vy + wz*cx_i = wheel_speed_i * sin(steer_i)
   Eigen::Matrix<double, 8, 1> b;
   for (std::size_t i = 0; i < WHEEL_COUNT; ++i) {
     const double meas_speed =
       state_interfaces_[wheel_state_idx_[i]].get_optional().value_or(0.0) * params_.wheel_radius;
     const double meas_steer =
       state_interfaces_[steering_state_idx_[i]].get_optional().value_or(0.0);
+    const double offset = params_.wheel_offsets[i];
+    ik_A_(2 * i, 2) = -(params_.wheel_positions_y[i] + offset * std::cos(meas_steer));
+    ik_A_(2 * i + 1, 2) = params_.wheel_positions_x[i] - offset * std::sin(meas_steer);
     b(2 * i) = meas_speed * std::cos(meas_steer);
     b(2 * i + 1) = meas_speed * std::sin(meas_steer);
   }
+  ik_qr_.compute(ik_A_);
   const Eigen::Vector3d twist_est = ik_qr_.solve(b);
   const double vx_est = twist_est(0);
   const double vy_est = twist_est(1);

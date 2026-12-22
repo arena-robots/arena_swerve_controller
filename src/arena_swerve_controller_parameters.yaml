@@ -31,6 +31,13 @@ arena_swerve_controller:
     validation:
       fixed_size<>: 4
 
+  wheel_offsets:
+    type: double_array
+    default_value: [0.0, 0.0, 0.0, 0.0]
+    description: "Distance of each wheel's ground contact from its steering axis along the axle, positive toward base_link +y at zero steering (m)."
+    validation:
+      fixed_size<>: 4
+
   max_steering_angle:
     type: double
     default_value: 1.5707963267948966
