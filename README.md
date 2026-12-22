@@ -31,7 +31,10 @@ Four of each, in the order declared by `wheel_joint_names` /
 
 See [`src/arena_swerve_controller_parameters.yaml`](src/arena_swerve_controller_parameters.yaml).
 Minimum required: `wheel_joint_names`, `steering_joint_names`, `wheel_radius`,
-`wheel_positions_x`, `wheel_positions_y`.
+`wheel_positions_x`, `wheel_positions_y`. `wheel_positions_x` / `wheel_positions_y`
+are the steering axes, and `wheel_offsets` (default zero) places each wheel's ground
+contact along its axle from that axis, so the traction speed and the odometry hold for
+a wheel mounted beside its steering axis.
 
 ## Speed limits
 

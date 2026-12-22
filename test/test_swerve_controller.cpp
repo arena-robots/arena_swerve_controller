@@ -393,6 +393,69 @@ TEST_F(SwerveControllerTest, OdometryReportsForwardTwist)
   EXPECT_NEAR(received->pose.pose.position.y, 0.0, kTolerance);
 }
 
+TEST_F(SwerveControllerTest, WheelOffsetSetsTheContactSpeedAndOdometryOfATurn)
+{
+  const std::vector<double> xs{0.24, 0.24, -0.24, -0.24};
+  const std::vector<double> ys{-0.18, 0.18, -0.18, 0.18};
+  const double offset = -0.045;
+  const double wz = 0.5;
+  ASSERT_EQ(
+    init_controller(
+    {
+      rclcpp::Parameter("wheel_positions_x", xs),
+      rclcpp::Parameter("wheel_positions_y", ys),
+      rclcpp::Parameter("wheel_offsets", std::vector<double>(kWheelCount, offset)),
+      rclcpp::Parameter("publish_odom", true),
+    }),
+    controller_interface::return_type::OK);
+  configure_and_activate();
+
+  auto node = rclcpp::Node::make_shared("test_turn_publisher");
+  auto cmd_pub = node->create_publisher<geometry_msgs::msg::Twist>(
+    "/test_swerve_controller/cmd_vel", rclcpp::QoS(10).reliable());
+  nav_msgs::msg::Odometry::SharedPtr received;
+  auto sub = node->create_subscription<nav_msgs::msg::Odometry>(
+    "/test_swerve_controller/odometry", rclcpp::SystemDefaultsQoS(),
+    [&](nav_msgs::msg::Odometry::SharedPtr msg) {received = msg;});
+  geometry_msgs::msg::Twist cmd;
+  cmd.angular.z = wz;
+  cmd_pub->publish(cmd);
+  spin_for(node, std::chrono::milliseconds(200));
+
+  const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
+  EXPECT_EQ(
+    controller_->update(controller_->get_node()->now(), dt),
+    controller_interface::return_type::OK);
+  for (std::size_t i = 0; i < kWheelCount; ++i) {
+    steer_state_vals_[i] = steer_cmd_vals_[i];
+  }
+  received.reset();
+  EXPECT_EQ(
+    controller_->update(controller_->get_node()->now(), dt),
+    controller_interface::return_type::OK);
+
+  for (std::size_t i = 0; i < kWheelCount; ++i) {
+    const double steer = steer_cmd_vals_[i];
+    const double along = std::cos(steer) * (-wz * ys[i]) + std::sin(steer) * (wz * xs[i]);
+    EXPECT_NEAR(wheel_cmd_vals_[i], (along - wz * offset) / kWheelRadius, kTolerance)
+      << "wheel[" << i << "]";
+    wheel_state_vals_[i] = wheel_cmd_vals_[i];
+  }
+  spin_for(node, std::chrono::milliseconds(200));
+  received.reset();
+  EXPECT_EQ(
+    controller_->update(controller_->get_node()->now(), dt),
+    controller_interface::return_type::OK);
+  for (int i = 0; i < 50 && !received; ++i) {
+    rclcpp::spin_some(node);
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+  }
+  ASSERT_NE(received, nullptr);
+  EXPECT_NEAR(received->twist.twist.angular.z, wz, kTolerance);
+  EXPECT_NEAR(received->twist.twist.linear.x, 0.0, kTolerance);
+  EXPECT_NEAR(received->twist.twist.linear.y, 0.0, kTolerance);
+}
+
 TEST_F(SwerveControllerTest, VelocityLimitClampsForwardCommand)
 {
   ASSERT_EQ(
