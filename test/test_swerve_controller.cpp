@@ -13,6 +13,7 @@
 #include "controller_interface/controller_interface.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "hardware_interface/handle.hpp"
+#include "hardware_interface/hardware_info.hpp"
 #include "hardware_interface/loaned_command_interface.hpp"
 #include "hardware_interface/loaned_state_interface.hpp"
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
@@ -49,14 +50,18 @@ protected:
     steer_state_vals_.assign(kWheelCount, 0.0);
 
     for (std::size_t i = 0; i < kWheelCount; ++i) {
-      wheel_cmd_handles_.emplace_back(
-        kWheelJoints[i], hardware_interface::HW_IF_VELOCITY, &wheel_cmd_vals_[i]);
-      steer_cmd_handles_.emplace_back(
-        kSteerJoints[i], hardware_interface::HW_IF_POSITION, &steer_cmd_vals_[i]);
-      wheel_state_handles_.emplace_back(
-        kWheelJoints[i], hardware_interface::HW_IF_VELOCITY, &wheel_state_vals_[i]);
-      steer_state_handles_.emplace_back(
-        kSteerJoints[i], hardware_interface::HW_IF_POSITION, &steer_state_vals_[i]);
+      wheel_cmd_handles_.push_back(
+        std::make_shared<hardware_interface::CommandInterface>(
+          Describe(kWheelJoints[i], hardware_interface::HW_IF_VELOCITY)));
+      steer_cmd_handles_.push_back(
+        std::make_shared<hardware_interface::CommandInterface>(
+          Describe(kSteerJoints[i], hardware_interface::HW_IF_POSITION)));
+      wheel_state_handles_.push_back(
+        std::make_shared<hardware_interface::StateInterface>(
+          Describe(kWheelJoints[i], hardware_interface::HW_IF_VELOCITY)));
+      steer_state_handles_.push_back(
+        std::make_shared<hardware_interface::StateInterface>(
+          Describe(kSteerJoints[i], hardware_interface::HW_IF_POSITION)));
     }
   }
 
@@ -143,15 +148,55 @@ protected:
       lifecycle_msgs::msg::State::PRIMARY_STATE_ACTIVE);
   }
 
+  static hardware_interface::InterfaceDescription Describe(
+    const std::string & joint, const std::string & interface)
+  {
+    hardware_interface::InterfaceInfo info;
+    info.name = interface;
+    info.initial_value = "0.0";
+    return hardware_interface::InterfaceDescription(joint, info);
+  }
+
+  static void Write(
+    const std::vector<hardware_interface::StateInterface::SharedPtr> & handles,
+    const std::vector<double> & values)
+  {
+    for (std::size_t i = 0; i < handles.size(); ++i) {
+      ASSERT_TRUE(handles[i]->set_value(values[i]));
+    }
+  }
+
+  static void Read(
+    const std::vector<hardware_interface::CommandInterface::SharedPtr> & handles,
+    std::vector<double> & values)
+  {
+    for (std::size_t i = 0; i < handles.size(); ++i) {
+      const auto value = handles[i]->get_optional<double>();
+      ASSERT_TRUE(value.has_value());
+      values[i] = *value;
+    }
+  }
+
+  controller_interface::return_type Update(
+    const rclcpp::Time & time, const rclcpp::Duration & period)
+  {
+    Write(wheel_state_handles_, wheel_state_vals_);
+    Write(steer_state_handles_, steer_state_vals_);
+    const auto result = controller_->update(time, period);
+    Read(wheel_cmd_handles_, wheel_cmd_vals_);
+    Read(steer_cmd_handles_, steer_cmd_vals_);
+    return result;
+  }
+
   std::shared_ptr<arena_swerve_controller::SwerveController> controller_;
   std::vector<double> wheel_cmd_vals_;
   std::vector<double> steer_cmd_vals_;
   std::vector<double> wheel_state_vals_;
   std::vector<double> steer_state_vals_;
-  std::vector<hardware_interface::CommandInterface> wheel_cmd_handles_;
-  std::vector<hardware_interface::CommandInterface> steer_cmd_handles_;
-  std::vector<hardware_interface::StateInterface> wheel_state_handles_;
-  std::vector<hardware_interface::StateInterface> steer_state_handles_;
+  std::vector<hardware_interface::CommandInterface::SharedPtr> wheel_cmd_handles_;
+  std::vector<hardware_interface::CommandInterface::SharedPtr> steer_cmd_handles_;
+  std::vector<hardware_interface::StateInterface::SharedPtr> wheel_state_handles_;
+  std::vector<hardware_interface::StateInterface::SharedPtr> steer_state_handles_;
 };
 
 // Forward-only Twist (vx=0.5): all wheels spin at vx/R, all steering targets ~0.
@@ -172,7 +217,7 @@ TEST_F(SwerveControllerTest, ForwardOnlyUpdateSetsCorrectCommands)
 
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
 
   const double expected_omega = 0.5 / kWheelRadius;
   for (std::size_t i = 0; i < kWheelCount; ++i) {
@@ -193,7 +238,7 @@ TEST_F(SwerveControllerTest, ZeroAfterTimeoutLeavesWheelsAtZero)
   const rclcpp::Time start = controller_->get_node()->now();
   const rclcpp::Time late = start + rclcpp::Duration::from_seconds(10.0);
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(late, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(late, dt), controller_interface::return_type::OK);
 
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     EXPECT_NEAR(wheel_cmd_vals_[i], 0.0, kTolerance);
@@ -220,7 +265,7 @@ TEST_F(SwerveControllerTest, ReverseDriveFlipsWheelDirection)
 
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
 
   const double expected_omega = -0.5 / kWheelRadius;
   for (std::size_t i = 0; i < kWheelCount; ++i) {
@@ -254,7 +299,7 @@ TEST_F(SwerveControllerTest, ReverseFlipSkippedWhenFlippedTargetOutOfRange)
 
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
 
   // Steering still has to travel 1.0 rad, so traction is scaled by cos(1.0).
   const double expected_speed = std::hypot(-0.5, 1.0);
@@ -287,7 +332,7 @@ TEST_F(SwerveControllerTest, LateralCommandGatesTractionUntilAligned)
 
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
 
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     EXPECT_NEAR(wheel_cmd_vals_[i], 0.0, kTolerance) << "wheel[" << i << "]";
@@ -297,7 +342,7 @@ TEST_F(SwerveControllerTest, LateralCommandGatesTractionUntilAligned)
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     steer_state_vals_[i] = M_PI_2;
   }
-  EXPECT_EQ(controller_->update(t0 + dt, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0 + dt, dt), controller_interface::return_type::OK);
 
   const double expected_omega = 0.5 / kWheelRadius;
   for (std::size_t i = 0; i < kWheelCount; ++i) {
@@ -337,7 +382,7 @@ TEST_F(SwerveControllerTest, FlipDecisionHoldsWhileSteeringConverges)
       steer_state_vals_[i] = states[k];
     }
     EXPECT_EQ(
-      controller_->update(t0 + dt * static_cast<double>(k), dt),
+      Update(t0 + dt * static_cast<double>(k), dt),
       controller_interface::return_type::OK);
     const double err = std::abs(flipped - states[k]);
     const double expected_omega = (err >= 1.0471975511965976 ? 0.0 : -speed * std::cos(err)) /
@@ -378,7 +423,7 @@ TEST_F(SwerveControllerTest, OdometryReportsForwardTwist)
 
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
 
   for (int i = 0; i < 50 && !received; ++i) {
     rclcpp::spin_some(sub_node);
@@ -424,14 +469,14 @@ TEST_F(SwerveControllerTest, WheelOffsetSetsTheContactSpeedAndOdometryOfATurn)
 
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
   EXPECT_EQ(
-    controller_->update(controller_->get_node()->now(), dt),
+    Update(controller_->get_node()->now(), dt),
     controller_interface::return_type::OK);
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     steer_state_vals_[i] = steer_cmd_vals_[i];
   }
   received.reset();
   EXPECT_EQ(
-    controller_->update(controller_->get_node()->now(), dt),
+    Update(controller_->get_node()->now(), dt),
     controller_interface::return_type::OK);
 
   for (std::size_t i = 0; i < kWheelCount; ++i) {
@@ -444,7 +489,7 @@ TEST_F(SwerveControllerTest, WheelOffsetSetsTheContactSpeedAndOdometryOfATurn)
   spin_for(node, std::chrono::milliseconds(200));
   received.reset();
   EXPECT_EQ(
-    controller_->update(controller_->get_node()->now(), dt),
+    Update(controller_->get_node()->now(), dt),
     controller_interface::return_type::OK);
   for (int i = 0; i < 50 && !received; ++i) {
     rclcpp::spin_some(node);
@@ -468,13 +513,13 @@ TEST_F(SwerveControllerTest, VelocityLimitClampsForwardCommand)
   publish_twist(0.5);
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     EXPECT_NEAR(wheel_cmd_vals_[i], 0.2 / kWheelRadius, kTolerance) << "wheel[" << i << "]";
   }
 
   publish_twist(-0.5);
-  EXPECT_EQ(controller_->update(t0 + dt, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0 + dt, dt), controller_interface::return_type::OK);
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     EXPECT_NEAR(wheel_cmd_vals_[i], -0.2 / kWheelRadius, kTolerance) << "wheel[" << i << "]";
   }
@@ -494,7 +539,7 @@ TEST_F(SwerveControllerTest, AccelerationLimitRampsForwardCommand)
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
   for (int k = 1; k <= 3; ++k) {
     EXPECT_EQ(
-      controller_->update(t0 + dt * static_cast<double>(k - 1), dt),
+      Update(t0 + dt * static_cast<double>(k - 1), dt),
       controller_interface::return_type::OK);
     for (std::size_t i = 0; i < kWheelCount; ++i) {
       EXPECT_NEAR(wheel_cmd_vals_[i], 0.02 * k / kWheelRadius, kTolerance)
@@ -511,7 +556,7 @@ TEST_F(SwerveControllerTest, DefaultsLeaveCommandUnchanged)
   publish_twist(5.0);
   const rclcpp::Time t0 = controller_->get_node()->now();
   const rclcpp::Duration dt = rclcpp::Duration::from_seconds(0.02);
-  EXPECT_EQ(controller_->update(t0, dt), controller_interface::return_type::OK);
+  EXPECT_EQ(Update(t0, dt), controller_interface::return_type::OK);
   for (std::size_t i = 0; i < kWheelCount; ++i) {
     EXPECT_NEAR(wheel_cmd_vals_[i], 5.0 / kWheelRadius, kTolerance) << "wheel[" << i << "]";
   }

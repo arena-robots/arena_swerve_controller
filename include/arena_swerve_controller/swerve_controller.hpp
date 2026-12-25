@@ -60,8 +60,10 @@ private:
 
   std::shared_ptr<rclcpp::Publisher<nav_msgs::msg::Odometry>> odom_pub_;
   std::shared_ptr<realtime_tools::RealtimePublisher<nav_msgs::msg::Odometry>> rt_odom_pub_;
+  nav_msgs::msg::Odometry odom_msg_;
   std::shared_ptr<rclcpp::Publisher<tf2_msgs::msg::TFMessage>> tf_pub_;
   std::shared_ptr<realtime_tools::RealtimePublisher<tf2_msgs::msg::TFMessage>> rt_tf_pub_;
+  tf2_msgs::msg::TFMessage tf_msg_;
 
   SpeedLimiter limiter_x_;
   SpeedLimiter limiter_y_;

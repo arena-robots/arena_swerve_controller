@@ -11,7 +11,7 @@
 #include <vector>
 
 #include "hardware_interface/types/hardware_interface_type_values.hpp"
-#include "tf2/LinearMath/Quaternion.h"
+#include "tf2/LinearMath/Quaternion.hpp"
 
 namespace
 {
@@ -107,11 +107,11 @@ SwerveController::on_configure(const rclcpp_lifecycle::State &)
       "~/odometry", rclcpp::SystemDefaultsQoS());
     rt_odom_pub_ =
       std::make_shared<realtime_tools::RealtimePublisher<nav_msgs::msg::Odometry>>(odom_pub_);
-    rt_odom_pub_->msg_.header.frame_id = params_.odom_frame_id;
-    rt_odom_pub_->msg_.child_frame_id = params_.base_frame_id;
+    odom_msg_.header.frame_id = params_.odom_frame_id;
+    odom_msg_.child_frame_id = params_.base_frame_id;
     for (std::size_t i = 0; i < 6; ++i) {
-      rt_odom_pub_->msg_.pose.covariance[i * 6 + i] = params_.pose_covariance_diagonal[i];
-      rt_odom_pub_->msg_.twist.covariance[i * 6 + i] = params_.twist_covariance_diagonal[i];
+      odom_msg_.pose.covariance[i * 6 + i] = params_.pose_covariance_diagonal[i];
+      odom_msg_.twist.covariance[i * 6 + i] = params_.twist_covariance_diagonal[i];
     }
   }
   if (params_.publish_tf) {
@@ -119,9 +119,9 @@ SwerveController::on_configure(const rclcpp_lifecycle::State &)
       "/tf", rclcpp::SystemDefaultsQoS());
     rt_tf_pub_ =
       std::make_shared<realtime_tools::RealtimePublisher<tf2_msgs::msg::TFMessage>>(tf_pub_);
-    rt_tf_pub_->msg_.transforms.resize(1);
-    rt_tf_pub_->msg_.transforms[0].header.frame_id = params_.odom_frame_id;
-    rt_tf_pub_->msg_.transforms[0].child_frame_id = params_.base_frame_id;
+    tf_msg_.transforms.resize(1);
+    tf_msg_.transforms[0].header.frame_id = params_.odom_frame_id;
+    tf_msg_.transforms[0].child_frame_id = params_.base_frame_id;
   }
 
   ik_A_.setZero();
@@ -308,8 +308,8 @@ SwerveController::update(const rclcpp::Time & time, const rclcpp::Duration & per
   odom_y_ += (vx_est * sy + vy_est * cy) * dt;
   odom_yaw_ = wrap_to_pi(odom_yaw_ + wz_est * dt);
 
-  if (rt_odom_pub_ && rt_odom_pub_->trylock()) {
-    auto & msg = rt_odom_pub_->msg_;
+  if (rt_odom_pub_) {
+    auto & msg = odom_msg_;
     msg.header.stamp = time;
     msg.pose.pose.position.x = odom_x_;
     msg.pose.pose.position.y = odom_y_;
@@ -323,10 +323,10 @@ SwerveController::update(const rclcpp::Time & time, const rclcpp::Duration & per
     msg.twist.twist.linear.x = vx_est;
     msg.twist.twist.linear.y = vy_est;
     msg.twist.twist.angular.z = wz_est;
-    rt_odom_pub_->unlockAndPublish();
+    rt_odom_pub_->try_publish(odom_msg_);
   }
-  if (rt_tf_pub_ && rt_tf_pub_->trylock()) {
-    auto & tf = rt_tf_pub_->msg_.transforms[0];
+  if (rt_tf_pub_) {
+    auto & tf = tf_msg_.transforms[0];
     tf.header.stamp = time;
     tf.transform.translation.x = odom_x_;
     tf.transform.translation.y = odom_y_;
@@ -337,7 +337,7 @@ SwerveController::update(const rclcpp::Time & time, const rclcpp::Duration & per
     tf.transform.rotation.y = q.y();
     tf.transform.rotation.z = q.z();
     tf.transform.rotation.w = q.w();
-    rt_tf_pub_->unlockAndPublish();
+    rt_tf_pub_->try_publish(tf_msg_);
   }
 
   return controller_interface::return_type::OK;

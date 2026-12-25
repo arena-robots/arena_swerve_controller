@@ -45,8 +45,17 @@ target_include_directories(${PROJECT_NAME} PUBLIC
 target_link_libraries(${PROJECT_NAME} PUBLIC
   arena_swerve_controller_parameters
   Eigen3::Eigen
+  controller_interface::controller_interface
+  hardware_interface::hardware_interface
+  pluginlib::pluginlib
+  rclcpp::rclcpp
+  rclcpp_lifecycle::rclcpp_lifecycle
+  realtime_tools::realtime_tools
+  tf2::tf2
+  ${geometry_msgs_TARGETS}
+  ${nav_msgs_TARGETS}
+  ${tf2_msgs_TARGETS}
 )
-ament_target_dependencies(${PROJECT_NAME} PUBLIC ${THIS_PACKAGE_INCLUDE_DEPENDS})
 
 pluginlib_export_plugin_description_file(controller_interface arena_swerve_controller.xml)
 
@@ -79,14 +88,12 @@ if(BUILD_TESTING)
     TIMEOUT 120
   )
   target_link_libraries(test_load_${PROJECT_NAME} ${PROJECT_NAME})
-  ament_target_dependencies(test_load_${PROJECT_NAME} ${THIS_PACKAGE_INCLUDE_DEPENDS})
 
   ament_add_gmock(test_${PROJECT_NAME}
     test/test_swerve_controller.cpp
     TIMEOUT 120
   )
   target_link_libraries(test_${PROJECT_NAME} ${PROJECT_NAME})
-  ament_target_dependencies(test_${PROJECT_NAME} ${THIS_PACKAGE_INCLUDE_DEPENDS})
 endif()
 
 ament_package()

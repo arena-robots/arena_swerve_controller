@@ -8,9 +8,9 @@ on:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     container:
-      image: ros:jazzy-ros-base
+      image: ros:lyrical-ros-base
     defaults:
       run:
         shell: bash
@@ -23,19 +23,19 @@ jobs:
         working-directory: ros_ws
         run: |
           apt-get update
-          rosdep update --rosdistro jazzy
-          rosdep install --from-paths src --ignore-src -r -y --rosdistro jazzy
+          rosdep update --rosdistro lyrical
+          rosdep install --from-paths src --ignore-src -r -y --rosdistro lyrical
 
       - name: build
         working-directory: ros_ws
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/lyrical/setup.bash
           colcon build --merge-install --packages-select arena_swerve_controller
 
       - name: test
         working-directory: ros_ws
         run: |
-          source /opt/ros/jazzy/setup.bash
+          source /opt/ros/lyrical/setup.bash
           source install/setup.bash
           colcon test --merge-install --packages-select arena_swerve_controller --return-code-on-test-failure
           colcon test-result --verbose
